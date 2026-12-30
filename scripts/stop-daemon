@@ -51,10 +51,13 @@ def clear_pid_file():
 
 try:
     with open(pid_path, "r", encoding="utf-8") as f:
-        raw = f.read().strip()
-    pid = int(raw)
-    if pid <= 1:
-        raise ValueError("invalid pid")
+        parts = f.read().strip().split()
+    if len(parts) < 2:
+        raise ValueError("missing start identity")
+    pid = int(parts[0])
+    expected_start = int(parts[1])
+    if pid <= 1 or expected_start < 0:
+        raise ValueError("invalid pid or starttime")
 except Exception:
     clear_pid_file()
     print("No tracked lan-mouse daemon; cleared stale PID file")
@@ -71,13 +74,18 @@ except OSError as e:
     sys.exit(1)
 
 try:
-    # Verify identity through /proc while holding pidfd. Even if the daemon
-    # exits right after this check and the numeric PID is reused, pidfd stays
-    # bound to the original process instance and cannot signal a new process.
+    # Verify identity AND kernel start time through /proc while holding pidfd.
+    # Comparing starttime rejects any process that reused the numeric PID
+    # before pidfd_open ran; holding pidfd prevents reuse after the check.
     try:
         st = os.stat(f"/proc/{pid}")
         if st.st_uid != os.getuid():
             raise ValueError("uid mismatch")
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat_data = f.read()
+        stat_rest = stat_data[stat_data.rfind(b")") + 2:].split()
+        if len(stat_rest) <= 19 or int(stat_rest[19]) != expected_start:
+            raise ValueError("starttime mismatch")
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             argv = [a.decode("utf-8", errors="replace") for a in f.read().split(b"\0") if a]
         if len(argv) < 2 or os.path.basename(argv[0]) != "lan-mouse" or "daemon" not in argv[1:]:

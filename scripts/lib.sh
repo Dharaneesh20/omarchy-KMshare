@@ -185,15 +185,33 @@ is_tracked_daemon() {
   return 1
 }
 
-# Print the tracked PID when the recorded process is a live lan-mouse daemon.
-# Returns non-zero (printing nothing) when there is no PID file, the file is
-# junk, or the PID belongs to something else.
+# Print the kernel start time (clock ticks since boot, field 22 of
+# /proc/<pid>/stat) for $1. Combined with PID, this uniquely identifies a
+# process instance for the lifetime of the boot.
+proc_starttime() {
+  local pid="${1:-}" line rest
+  local -a fields=()
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  IFS= read -r line 2>/dev/null < "/proc/$pid/stat" || return 1
+  rest="${line##*) }"
+  read -r -a fields <<< "$rest"
+  [[ ${fields[19]:-} =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "${fields[19]}"
+}
+
+# Print the tracked PID when the recorded process is a live lan-mouse daemon
+# whose /proc/<pid>/stat starttime matches the start identity recorded at
+# launch. Returns non-zero when there is no PID file, the file is junk,
+# the PID belongs to something else, or the PID was reused.
 tracked_pid() {
-  local file pid
+  local file pid expected_start actual_start
   file="$(pid_file)"
   [[ -f $file ]] || return 1
-  read -r pid < "$file" 2>/dev/null || return 1
+  read -r pid expected_start _ < "$file" 2>/dev/null || return 1
+  [[ $expected_start =~ ^[0-9]+$ ]] || return 1
   is_tracked_daemon "$pid" || return 1
+  actual_start="$(proc_starttime "$pid")" || return 1
+  [[ $actual_start == "$expected_start" ]] || return 1
   printf '%s\n' "$pid"
 }
 

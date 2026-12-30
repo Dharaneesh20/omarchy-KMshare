@@ -99,12 +99,16 @@ fi
   printf '\n=== kmshare: starting lan-mouse daemon at %s ===\n' "$(date -Is)"
 } >>"$log_path" 2>/dev/null
 
-# The child writes its own PID and then `exec`s, so the number recorded is
-# the daemon's own — not a wrapper's. Doing it this way (rather than trusting
-# $! from the parent) stays correct whether or not setsid forks, which
-# depends on whether the caller happens to be a process-group leader.
+# The child writes "<pid> <starttime>" and then `exec`s, so both the PID
+# and its kernel start identity are recorded for the daemon's own process
+# (exec preserves both PID and /proc/<pid>/stat starttime).
 setsid bash -c '
-  printf "%s\n" "$$" > "$1"
+  line=""
+  IFS= read -r line < "/proc/$$/stat" || exit 1
+  rest="${line##*) }"
+  read -r -a fields <<< "$rest"
+  [[ ${fields[19]:-} =~ ^[0-9]+$ ]] || exit 1
+  printf "%s %s\n" "$$" "${fields[19]}" > "$1"
   exec lan-mouse daemon >>"$2" 2>&1
 ' kmshare "$pid_path" "$log_path" </dev/null >/dev/null 2>&1 9>&- &
 
