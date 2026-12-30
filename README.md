@@ -2,7 +2,9 @@
 
 **KMShare** is an [Omarchy](https://omarchy.org) bar widget and control panel by **Dharaneesh20** for installing, diagnosing, and managing [Lan Mouse](https://github.com/feschber/lan-mouse) — a Wayland-native software KVM switch that lets you share one keyboard and mouse across multiple computers over your local network.
 
-![KMShare Panel](docs/panel.png)
+![KMShare Bar Panel](assets/KMshare-taskbar.png)
+
+![KMShare GUI](assets/KMshare-GUI.png)
 
 ## Features
 
