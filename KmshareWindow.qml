@@ -44,9 +44,9 @@ FloatingWindow {
 
   title: "KMShare — by Dharaneesh20"
   color: bgCanvas
-  implicitWidth: 700
-  implicitHeight: 740
-  minimumSize: Qt.size(540, 520)
+  implicitWidth: 680
+  implicitHeight: 720
+  minimumSize: Qt.size(340, 360)
   visible: false
 
   function open() {
@@ -66,12 +66,14 @@ FloatingWindow {
 
   function refresh() {
     if (!win.pluginDir || stateProc.running) return
+    stateProc.lastExitCode = 0
     stateProc.command = [scriptPath("gui-state"), "--port", String(win.configuredPort)]
     stateProc.running = true
   }
 
   function runAction(args) {
     if (!win.pluginDir || actionProc.running) return
+    actionProc.lastExitCode = 0
     actionProc.command = [scriptPath("gui-action")].concat(args)
     actionProc.running = true
   }
@@ -94,14 +96,28 @@ FloatingWindow {
     id: stateProc
     running: false
     command: []
-    stdout: StdioCollector { id: stateOut; waitForEnd: true }
+    property int lastExitCode: 0
+    stdout: StdioCollector {
+      id: stateOut
+      waitForEnd: true
+      onStreamFinished: {
+        if (stateProc.lastExitCode !== 0) return
+        try {
+          var parsed = JSON.parse(String(text || "{}"))
+          if (parsed && typeof parsed === "object") win.stateData = parsed
+        } catch (e) {}
+      }
+    }
     stderr: StdioCollector { id: stateErr; waitForEnd: true }
     onExited: function(exitCode) {
+      lastExitCode = exitCode
       if (exitCode !== 0) return
-      try {
-        var parsed = JSON.parse(String(stateOut.text || "{}"))
-        if (parsed && typeof parsed === "object") win.stateData = parsed
-      } catch (e) {}
+      if (String(stateOut.text || "").trim() !== "") {
+        try {
+          var parsed = JSON.parse(String(stateOut.text))
+          if (parsed && typeof parsed === "object") win.stateData = parsed
+        } catch (e) {}
+      }
     }
   }
 
@@ -109,9 +125,36 @@ FloatingWindow {
     id: actionProc
     running: false
     command: []
-    stdout: StdioCollector { id: actOut; waitForEnd: true }
-    stderr: StdioCollector { id: actErr; waitForEnd: true }
+    property int lastExitCode: 0
+    stdout: StdioCollector {
+      id: actOut
+      waitForEnd: true
+      onStreamFinished: {
+        if (actionProc.lastExitCode === 0) {
+          win.statusIsError = false
+          win.statusBanner = String(text || "").trim() || "Done"
+          win.showAddClient = false
+          win.showAuthorize = false
+          bannerTimer.restart()
+        }
+      }
+    }
+    stderr: StdioCollector {
+      id: actErr
+      waitForEnd: true
+      onStreamFinished: {
+        if (actionProc.lastExitCode !== 0) {
+          var err = String(text || "").trim()
+          if (err !== "") {
+            win.statusIsError = true
+            win.statusBanner = err
+            bannerTimer.restart()
+          }
+        }
+      }
+    }
     onExited: function(exitCode) {
+      lastExitCode = exitCode
       var out = String(actOut.text || "").trim()
       var err = String(actErr.text || "").trim()
       if (exitCode === 0) {
@@ -245,117 +288,128 @@ FloatingWindow {
   Flickable {
     id: flick
     anchors.fill: parent
-    anchors.margins: 20
+    anchors.margins: 14
     contentWidth: width
-    contentHeight: mainCol.implicitHeight + 20
+    contentHeight: mainCol.implicitHeight + 16
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+    ScrollBar.vertical: ScrollBar { id: vbar; policy: ScrollBar.AsNeeded }
 
     Column {
       id: mainCol
-      width: flick.width
-      spacing: 16
+      width: Math.max(200, flick.width - (vbar.visible ? vbar.width + 6 : 0))
+      spacing: 14
 
       // ---- Top Bar -----------------------------------------------------
-      Row {
+      Flow {
         width: parent.width
         spacing: 10
 
-        Rectangle {
-          width: 40
-          height: 40
-          color: win.accentYellow
-          border.width: 2
-          border.color: win.inkBorder
+        Row {
+          spacing: 10
+          width: Math.min(parent.width, Math.max(240, parent.width - controlsRow.implicitWidth - 12))
 
-          Text {
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: "󰍽"
-            color: "#121216"
-            font.family: win.uiFont
-            font.pixelSize: 22
-          }
-        }
+          Rectangle {
+            width: 38
+            height: 38
+            color: win.accentYellow
+            border.width: 2
+            border.color: win.inkBorder
 
-        Column {
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: 2
-
-          Row {
-            spacing: 8
             Text {
+              anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: "KMShare"
-              color: win.textPrimary
+              text: "󰍽"
+              color: "#121216"
               font.family: win.uiFont
-              font.pixelSize: 22
-              font.bold: true
+              font.pixelSize: 20
             }
-            Rectangle {
-              anchors.verticalCenter: parent.verticalCenter
-              width: authorTxt.implicitWidth + 14
-              height: 22
-              color: win.accentCyan
-              border.width: 2
-              border.color: win.inkBorder
+          }
+
+          Column {
+            width: parent.width - 48
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+
+            Flow {
+              width: parent.width
+              spacing: 8
               Text {
-                id: authorTxt
-                anchors.centerIn: parent
                 textFormat: Text.PlainText
-                text: "by Dharaneesh20"
-                color: "#121216"
+                text: "KMShare"
+                color: win.textPrimary
                 font.family: win.uiFont
-                font.pixelSize: 11
+                font.pixelSize: 20
                 font.bold: true
               }
+              Rectangle {
+                width: authorTxt.implicitWidth + 14
+                height: 22
+                color: win.accentCyan
+                border.width: 2
+                border.color: win.inkBorder
+                Text {
+                  id: authorTxt
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "by Dharaneesh20"
+                  color: "#121216"
+                  font.family: win.uiFont
+                  font.pixelSize: 11
+                  font.bold: true
+                }
+              }
+            }
+
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Share your mouse & keyboard across computers on your LAN"
+              color: win.textMuted
+              font.family: win.uiFont
+              font.pixelSize: 12
+              wrapMode: Text.WordWrap
+            }
+          }
+        }
+
+        Row {
+          id: controlsRow
+          spacing: 8
+
+          Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: statusPill.implicitWidth + 16
+            height: 34
+            color: win.stateData.daemonRunning ? win.accentMint : win.accentCoral
+            border.width: 2
+            border.color: win.inkBorder
+            Text {
+              id: statusPill
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: win.stateData.daemonRunning ? "RUNNING" : "STOPPED"
+              color: "#121216"
+              font.family: win.uiFont
+              font.pixelSize: 11
+              font.bold: true
             }
           }
 
-          Text {
-            textFormat: Text.PlainText
-            text: "Share your mouse & keyboard across computers on your LAN"
-            color: win.textMuted
-            font.family: win.uiFont
-            font.pixelSize: 12
+          NeoButton {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Refresh"
+            fill: win.bgCard
+            textColor: win.textPrimary
+            onClicked: win.refresh()
           }
-        }
 
-        Item { width: Math.max(8, mainCol.width - 490); height: 1 }
-
-        Rectangle {
-          anchors.verticalCenter: parent.verticalCenter
-          width: statusPill.implicitWidth + 16
-          height: 28
-          color: win.stateData.daemonRunning ? win.accentMint : win.accentCoral
-          border.width: 2
-          border.color: win.inkBorder
-          Text {
-            id: statusPill
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: win.stateData.daemonRunning ? "RUNNING" : "STOPPED"
-            color: "#121216"
-            font.family: win.uiFont
-            font.pixelSize: 11
-            font.bold: true
+          NeoButton {
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Close"
+            fill: win.accentCoral
+            onClicked: win.close()
           }
-        }
-
-        NeoButton {
-          anchors.verticalCenter: parent.verticalCenter
-          text: "Refresh"
-          fill: win.bgCard
-          textColor: win.textPrimary
-          onClicked: win.refresh()
-        }
-
-        NeoButton {
-          anchors.verticalCenter: parent.verticalCenter
-          text: "Close"
-          fill: win.accentCoral
-          onClicked: win.close()
         }
       }
 
@@ -495,11 +549,13 @@ FloatingWindow {
       }
 
       // ---- Connections Section ------------------------------------------
-      Row {
+      Item {
         width: parent.width
-        spacing: 10
+        implicitHeight: Math.max(connHdr.implicitHeight, addClientBtn.implicitHeight)
 
         Text {
+          id: connHdr
+          anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: "CONNECTIONS"
@@ -510,9 +566,10 @@ FloatingWindow {
           font.letterSpacing: 1.5
         }
 
-        Item { width: Math.max(8, parent.width - 210); height: 1 }
-
         NeoButton {
+          id: addClientBtn
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
           text: win.showAddClient ? "Cancel" : "+ Add"
           fill: win.showAddClient ? win.bgCard : win.accentYellow
           textColor: win.showAddClient ? win.textPrimary : "#121216"
@@ -557,7 +614,7 @@ FloatingWindow {
           placeholderText: "Optional IPs (comma-separated, e.g. 192.168.100.25)"
         }
 
-        Row {
+        Flow {
           width: parent.width
           spacing: 8
 
@@ -571,8 +628,6 @@ FloatingWindow {
               onClicked: win.newPosition = modelData
             }
           }
-
-          Item { width: Math.max(8, parent.width - 420); height: 1 }
 
           NeoButton {
             text: "Save Client"
@@ -615,13 +670,12 @@ FloatingWindow {
           required property var modelData
           width: mainCol.width
 
-          Row {
+          Flow {
             width: parent.width
             spacing: 10
 
             Column {
-              width: parent.width - posTag.width - toggleBtn.width - removeClientBtn.width - 30
-              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(parent.width, Math.max(160, parent.width - clientActionsRow.implicitWidth - 12))
               spacing: 2
               Text {
                 textFormat: Text.PlainText
@@ -640,63 +694,72 @@ FloatingWindow {
                 color: win.textMuted
                 font.family: "monospace"
                 font.pixelSize: 11
+                wrapMode: Text.WordWrap
+                width: parent.width
               }
             }
 
-            Rectangle {
-              id: posTag
-              anchors.verticalCenter: parent.verticalCenter
-              width: 68
-              height: 28
-              color: win.accentCyan
-              border.width: 2
-              border.color: win.inkBorder
-              Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: String(modelData.position || "left").toUpperCase()
-                color: "#121216"
-                font.family: win.uiFont
-                font.pixelSize: 11
-                font.bold: true
+            Row {
+              id: clientActionsRow
+              spacing: 8
+
+              Rectangle {
+                id: posTag
+                anchors.verticalCenter: parent.verticalCenter
+                width: 68
+                height: 34
+                color: win.accentCyan
+                border.width: 2
+                border.color: win.inkBorder
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: String(modelData.position || "left").toUpperCase()
+                  color: "#121216"
+                  font.family: win.uiFont
+                  font.pixelSize: 11
+                  font.bold: true
+                }
               }
-            }
 
-            NeoButton {
-              id: toggleBtn
-              anchors.verticalCenter: parent.verticalCenter
-              text: modelData.active ? "Active" : "Paused"
-              fill: modelData.active ? win.accentMint : win.bgInset
-              textColor: modelData.active ? "#121216" : win.textPrimary
-              disabled: !win.stateData.daemonRunning
-              onClicked: win.runAction([
-                "toggle-client",
-                String(modelData.id),
-                modelData.active ? "false" : "true"
-              ])
-            }
+              NeoButton {
+                id: toggleBtn
+                anchors.verticalCenter: parent.verticalCenter
+                text: modelData.active ? "Active" : "Paused"
+                fill: modelData.active ? win.accentMint : win.bgInset
+                textColor: modelData.active ? "#121216" : win.textPrimary
+                disabled: !win.stateData.daemonRunning
+                onClicked: win.runAction([
+                  "toggle-client",
+                  String(modelData.id),
+                  modelData.active ? "false" : "true"
+                ])
+              }
 
-            NeoButton {
-              id: removeClientBtn
-              anchors.verticalCenter: parent.verticalCenter
-              text: "Remove"
-              fill: win.accentCoral
-              onClicked: win.runAction([
-                "remove-client",
-                String(modelData.id),
-                String(modelData.hostname || "")
-              ])
+              NeoButton {
+                id: removeClientBtn
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Remove"
+                fill: win.accentCoral
+                onClicked: win.runAction([
+                  "remove-client",
+                  String(modelData.id),
+                  String(modelData.hostname || "")
+                ])
+              }
             }
           }
         }
       }
 
       // ---- Incoming Connections Section ---------------------------------
-      Row {
+      Item {
         width: parent.width
-        spacing: 10
+        implicitHeight: Math.max(incHdr.implicitHeight, authBtn.implicitHeight)
 
         Text {
+          id: incHdr
+          anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
           text: "INCOMING CONNECTIONS"
@@ -707,9 +770,10 @@ FloatingWindow {
           font.letterSpacing: 1.5
         }
 
-        Item { width: Math.max(8, parent.width - 285); height: 1 }
-
         NeoButton {
+          id: authBtn
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
           text: win.showAuthorize ? "Cancel" : "Authorize"
           fill: win.showAuthorize ? win.bgCard : win.accentYellow
           textColor: win.showAuthorize ? win.textPrimary : "#121216"
@@ -744,10 +808,12 @@ FloatingWindow {
           placeholderText: "SHA-256 fingerprint (aa:bb:cc:...)"
         }
 
-        Row {
+        Item {
           width: parent.width
-          Item { width: Math.max(8, parent.width - 140); height: 1 }
+          implicitHeight: authSaveBtn.implicitHeight
           NeoButton {
+            id: authSaveBtn
+            anchors.right: parent.right
             text: "Authorize Key"
             fill: win.accentMint
             onClicked: win.runAction([

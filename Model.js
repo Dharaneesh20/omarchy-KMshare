@@ -71,8 +71,9 @@ function resolvedSettings(subnetSetting, portSetting) {
 // command out of something that is not a path.
 function pathFromUrl(url) {
   var text = String(url || "")
-  if (text.indexOf("file://") !== 0) return ""
-  text = text.slice("file://".length)
+  if (text.indexOf("file://") === 0) text = text.slice("file://".length)
+  else if (text.indexOf("qs://") === 0) text = text.slice("qs://".length)
+  else return ""
   try {
     text = decodeURIComponent(text)
   } catch (e) {

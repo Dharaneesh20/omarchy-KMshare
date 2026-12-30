@@ -14,7 +14,7 @@ import qs.Ui
 // way the built-in clock mirrors its panel's `opened`.
 BarWidget {
   id: root
-  moduleName: "dharaneesh20.kmshare"
+  moduleName: "io.github.dharaneesh20.kmshare"
 
   // Nerd Font (Material Design) glyphs, matching the bar's existing
   // on/off pairs such as bluetooth 󰂯/󰂲 and microphone 󰍬/󰍭.
@@ -97,7 +97,7 @@ BarWidget {
   }
 
   IpcHandler {
-    target: "dharaneesh20.kmshare"
+    target: "io.github.dharaneesh20.kmshare"
 
     function refresh(): void { root.broadcast("refresh") }
     function open(): void { root.open() }

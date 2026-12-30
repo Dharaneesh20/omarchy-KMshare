@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -20,8 +21,8 @@ import "Model.js" as Model
 // the button to anchor against.
 Panel {
   id: root
-  moduleName: "dharaneesh20.kmshare"
-  ipcTarget: "dharaneesh20.kmshare"
+  moduleName: "io.github.dharaneesh20.kmshare"
+  ipcTarget: "io.github.dharaneesh20.kmshare"
   // The host widget owns the single IpcHandler this target allows, so it can
   // expose start/stop/setup alongside the panel lifecycle methods.
   manageIpc: false
@@ -78,11 +79,11 @@ Panel {
 
   // Guarded so the widget renders before the bar is injected (the bar-widget
   // contract instantiates it bare).
-  readonly property color contentForeground: bar ? bar.foreground : Color.foreground
+  readonly property color contentForeground: bar ? bar.foreground : Commons.Color.foreground
   readonly property string contentFontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(contentForeground, 1.4)
-  readonly property color okColor: Style.selectedStateColor(contentForeground, Color.accent)
+  readonly property color okColor: Style.selectedStateColor(contentForeground, Commons.Color.accent)
 
   // Nerd Font (Material Design) glyphs, from the same family the built-in
   // panels draw from.
@@ -142,6 +143,7 @@ Panel {
   function refresh() {
     if (!scriptsAvailable || healthProc.running) return
     root.checking = true
+    healthProc.lastExitCode = 0
     healthProc.command = [script("health-check"), "--subnet", root.subnet, "--port", String(root.port)]
     healthProc.running = true
   }
@@ -165,6 +167,7 @@ Panel {
     if (!scriptsAvailable || root.busy) return
     root.actionStatus = "Starting daemon..."
     root.lastError = ""
+    startProc.lastExitCode = 0
     startProc.command = [script("start-daemon")]
     startProc.running = true
   }
@@ -173,6 +176,7 @@ Panel {
     if (!scriptsAvailable || root.busy) return
     root.actionStatus = "Stopping daemon..."
     root.lastError = ""
+    stopProc.lastExitCode = 0
     stopProc.command = [script("stop-daemon")]
     stopProc.running = true
   }
@@ -203,6 +207,7 @@ Panel {
     if (root.busy) return
     if (root.restoreAttempts >= root.maxRestoreAttempts) return
     root.restoreAttempts += 1
+    restoreProc.lastExitCode = 0
     restoreProc.command = [script("restore-daemon")]
     restoreProc.running = true
   }
@@ -315,15 +320,35 @@ Panel {
     id: healthProc
     running: false
     command: []
-    stdout: StdioCollector { id: healthOut; waitForEnd: true }
-    stderr: StdioCollector { id: healthErr; waitForEnd: true }
+    property int lastExitCode: 0
+    stdout: StdioCollector {
+      id: healthOut
+      waitForEnd: true
+      onStreamFinished: {
+        root.checking = false
+        if (healthProc.lastExitCode === 0) {
+          root.applyHealth(String(text || ""))
+        }
+      }
+    }
+    stderr: StdioCollector {
+      id: healthErr
+      waitForEnd: true
+      onStreamFinished: {
+        if (healthProc.lastExitCode !== 0) {
+          var err = String(text || "").trim()
+          if (err !== "") root.lastError = err
+        }
+      }
+    }
     onExited: function(exitCode) {
+      lastExitCode = exitCode
       root.checking = false
-      if (exitCode === 0) {
-        root.applyHealth(String(healthOut.text || ""))
-      } else {
+      if (exitCode !== 0) {
         root.health = Model.emptyHealth()
         root.lastError = String(healthErr.text || "").trim() || "Health check failed"
+      } else if (String(healthOut.text || "").trim() !== "") {
+        root.applyHealth(String(healthOut.text))
       }
     }
   }
@@ -332,9 +357,32 @@ Panel {
     id: startProc
     running: false
     command: []
-    stdout: StdioCollector { id: startOut; waitForEnd: true }
-    stderr: StdioCollector { id: startErr; waitForEnd: true }
+    property int lastExitCode: 0
+    stdout: StdioCollector {
+      id: startOut
+      waitForEnd: true
+      onStreamFinished: {
+        if (startProc.lastExitCode === 0) {
+          root.actionStatus = String(text || "").trim() || "Daemon started"
+          root.lastError = ""
+        }
+      }
+    }
+    stderr: StdioCollector {
+      id: startErr
+      waitForEnd: true
+      onStreamFinished: {
+        if (startProc.lastExitCode !== 0) {
+          var err = String(text || "").trim()
+          if (err !== "") {
+            root.actionStatus = ""
+            root.lastError = err.split("\n")[0].replace(/^start-daemon:\s*/, "")
+          }
+        }
+      }
+    }
     onExited: function(exitCode) {
+      lastExitCode = exitCode
       var out = String(startOut.text || "").trim()
       var err = String(startErr.text || "").trim()
       if (exitCode === 0) {
@@ -355,9 +403,32 @@ Panel {
     id: stopProc
     running: false
     command: []
-    stdout: StdioCollector { id: stopOut; waitForEnd: true }
-    stderr: StdioCollector { id: stopErr; waitForEnd: true }
+    property int lastExitCode: 0
+    stdout: StdioCollector {
+      id: stopOut
+      waitForEnd: true
+      onStreamFinished: {
+        if (stopProc.lastExitCode === 0) {
+          root.actionStatus = String(text || "").trim() || "Daemon stopped"
+          root.lastError = ""
+        }
+      }
+    }
+    stderr: StdioCollector {
+      id: stopErr
+      waitForEnd: true
+      onStreamFinished: {
+        if (stopProc.lastExitCode !== 0) {
+          var err = String(text || "").trim()
+          if (err !== "") {
+            root.actionStatus = ""
+            root.lastError = err.split("\n")[0].replace(/^stop-daemon:\s*/, "")
+          }
+        }
+      }
+    }
     onExited: function(exitCode) {
+      lastExitCode = exitCode
       var out = String(stopOut.text || "").trim()
       var err = String(stopErr.text || "").trim()
       if (exitCode === 0) {
@@ -376,9 +447,30 @@ Panel {
     id: restoreProc
     running: false
     command: []
-    stdout: StdioCollector { id: restoreOut; waitForEnd: true }
-    stderr: StdioCollector { id: restoreErr; waitForEnd: true }
+    property int lastExitCode: 0
+    stdout: StdioCollector {
+      id: restoreOut
+      waitForEnd: true
+      onStreamFinished: {
+        if (restoreProc.lastExitCode === 0) {
+          root.actionStatus = String(text || "").trim() || "Restored the daemon"
+          root.lastError = ""
+          actionStatusTimer.restart()
+        }
+      }
+    }
+    stderr: StdioCollector {
+      id: restoreErr
+      waitForEnd: true
+      onStreamFinished: {
+        if (restoreProc.lastExitCode === 1 && root.restoreAttempts >= root.maxRestoreAttempts) {
+          var err = String(text || "").trim()
+          if (err !== "") root.lastError = err.split("\n")[0].replace(/^start-daemon:\s*/, "")
+        }
+      }
+    }
     onExited: function(exitCode) {
+      lastExitCode = exitCode
       // 10 is the script's "nothing to do" — switched off, already running,
       // not installed. That is the common case at login and says nothing the
       // health rows do not already say, so it stays silent.

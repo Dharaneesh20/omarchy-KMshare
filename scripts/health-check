@@ -76,7 +76,8 @@ if [[ -f $config_path ]]; then
   config_state="ok"
   # Authorized fingerprints are what makes a config useful, so count them
   # rather than just reporting that a file exists.
-  config_fingerprints="$(grep -cE '^[[:space:]]*"[0-9a-fA-F:]{16,}"[[:space:]]*=' "$config_path" 2>/dev/null || printf '0')"
+  config_fingerprints="$(grep -cE '^[[:space:]]*"[0-9a-fA-F:]{16,}"[[:space:]]*=' "$config_path" 2>/dev/null || true)"
+  [[ $config_fingerprints =~ ^[0-9]+$ ]] || config_fingerprints=0
   if (( config_fingerprints > 0 )); then
     config_detail="$config_fingerprints authorized $( (( config_fingerprints == 1 )) && printf 'fingerprint' || printf 'fingerprints' )"
   else

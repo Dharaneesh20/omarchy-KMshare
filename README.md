@@ -19,7 +19,7 @@
 
 ## Installation
 
-Install KMShare into `~/.config/omarchy/plugins/dharaneesh20.kmshare` and enable it on the Omarchy bar:
+Install KMShare into `~/.config/omarchy/plugins/io.github.dharaneesh20.kmshare` and enable it on the Omarchy bar:
 
 ```bash
 ./scripts/dev-install --enable
@@ -57,14 +57,14 @@ Settings are configured through the Omarchy bar widget settings (`manifest.json`
 - **Right Click**: Refresh health status
 - **Middle Click**: Launch the Lan Mouse GUI
 
-IPC target: `dharaneesh20.kmshare`
+IPC target: `io.github.dharaneesh20.kmshare`
 
 ```bash
-omarchy-shell ipc call dharaneesh20.kmshare toggle
-omarchy-shell ipc call dharaneesh20.kmshare start
-omarchy-shell ipc call dharaneesh20.kmshare stop
-omarchy-shell ipc call dharaneesh20.kmshare refresh
-omarchy-shell ipc call dharaneesh20.kmshare status
+omarchy-shell ipc call io.github.dharaneesh20.kmshare toggle
+omarchy-shell ipc call io.github.dharaneesh20.kmshare start
+omarchy-shell ipc call io.github.dharaneesh20.kmshare stop
+omarchy-shell ipc call io.github.dharaneesh20.kmshare refresh
+omarchy-shell ipc call io.github.dharaneesh20.kmshare status
 ```
 
 ## Uninstall
