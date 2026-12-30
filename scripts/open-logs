@@ -11,7 +11,7 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
 
 log_path="$(log_file)"
 
-printf 'omarchy-lan-mouse — %s\n' "$log_path"
+printf 'KMShare — %s\n' "$log_path"
 
 if pid="$(tracked_pid)"; then
   printf 'Tracked daemon: PID %s\n' "$pid"
@@ -26,7 +26,7 @@ fi
 printf 'Press Ctrl-C to close.\n\n'
 
 if [[ ! -e $log_path ]]; then
-  printf 'No log yet — start the daemon from the Lan Mouse panel to create one.\n'
+  printf 'No log yet — start the daemon from the KMShare panel to create one.\n'
   printf 'Waiting for it to appear...\n\n'
 fi
 

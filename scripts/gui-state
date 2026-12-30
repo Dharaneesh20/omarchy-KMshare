@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Emit KMShare GUI state as JSON: hostname, port, cert fingerprint, clients,
+# and authorized fingerprints. Read-only and safe to poll or call on open.
+#
+# Usage: gui-state [--port <1-65535>]
+
+set -uo pipefail
+
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+
+default_port="$DEFAULT_PORT"
+while (( $# )); do
+  case "$1" in
+    --port) default_port="$(checked_port "${2:-}")"; shift 2 ;;
+    -h|--help) sed -n '2,6p' "$0" | sed 's/^# \?//'; exit 0 ;;
+    *) printf 'gui-state: unknown argument: %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+
+cfg_path="$(config_file)"
+host_name="$(uname -n 2>/dev/null || hostname 2>/dev/null || printf 'localhost')"
+
+# Locate lan-mouse TLS certificate (XDG_CONFIG_HOME or XDG_DATA_HOME).
+cert_fp=""
+for candidate in \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/lan-mouse/lan-mouse.pem" \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/lan-mouse/lan-mouse.pem" \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/lan-mouse/cert.pem" \
+  "${XDG_DATA_HOME:-$HOME/.local/share}/lan-mouse/cert.pem"; do
+  if [[ -f $candidate ]] && command -v openssl >/dev/null 2>&1; then
+    raw_fp="$(openssl x509 -in "$candidate" -noout -fingerprint -sha256 2>/dev/null || true)"
+    if [[ $raw_fp =~ =([0-9A-Fa-f:]+) ]]; then
+      cert_fp="${BASH_REMATCH[1],,}"
+      break
+    fi
+  fi
+done
+
+daemon_up="false"
+live_list=""
+if tracked_pid >/dev/null 2>&1; then
+  daemon_up="true"
+  if command -v lan-mouse >/dev/null 2>&1; then
+    live_list="$(timeout 2 lan-mouse cli list 2>/dev/null || true)"
+  fi
+fi
+
+python3 - "$cfg_path" "$host_name" "$default_port" "$cert_fp" "$daemon_up" "$live_list" <<'PY'
+import json
+import os
+import re
+import sys
+import tomllib
+
+cfg_path, host_name, default_port, cert_fp, daemon_up, live_list = sys.argv[1:7]
+port = int(default_port)
+clients = []
+authorized = []
+
+if os.path.isfile(cfg_path):
+    try:
+        with open(cfg_path, "rb") as f:
+            data = tomllib.load(f)
+        if isinstance(data.get("port"), int):
+            port = data["port"]
+        raw_clients = data.get("clients", [])
+        if isinstance(raw_clients, list):
+            for idx, c in enumerate(raw_clients):
+                if not isinstance(c, dict):
+                    continue
+                ips = c.get("ips", [])
+                if not isinstance(ips, list):
+                    ips = []
+                clients.append({
+                    "id": idx,
+                    "hostname": str(c.get("hostname", "") or "")[:128],
+                    "port": int(c.get("port", 4242) or 4242),
+                    "position": str(c.get("position", "left") or "left")[:16],
+                    "ips": [str(ip)[:64] for ip in ips[:16]],
+                    "active": bool(c.get("activate_on_startup", False)),
+                })
+        raw_auth = data.get("authorized_fingerprints", {})
+        if isinstance(raw_auth, dict):
+            for fp, desc in raw_auth.items():
+                authorized.append({
+                    "fingerprint": str(fp)[:128],
+                    "description": str(desc)[:128],
+                })
+    except Exception:
+        pass
+
+# If daemon is running and `lan-mouse cli list` returned active client info,
+# merge live IDs and active state where possible.
+if daemon_up == "true" and live_list.strip():
+    live_clients = []
+    for line in live_list.splitlines():
+        # Example formats vary; match `<id>: <hostname>:<port> (<pos>) [active]`
+        m = re.match(r"^\s*(\d+)\s*:\s*([^:\s]+)(?::(\d+))?(?:.*?\((left|right|top|bottom)\))?(.*)$", line)
+        if m:
+            cid = int(m.group(1))
+            chost = m.group(2)
+            cport = int(m.group(3)) if m.group(3) else 4242
+            cpos = m.group(4) or "left"
+            rest = m.group(5).lower()
+            is_active = "active" in rest and "inactive" not in rest
+            live_clients.append({
+                "id": cid,
+                "hostname": chost[:128],
+                "port": cport,
+                "position": cpos,
+                "ips": [],
+                "active": is_active,
+            })
+    if live_clients:
+        clients = live_clients
+
+print(json.dumps({
+    "hostname": host_name[:128],
+    "port": port,
+    "fingerprint": cert_fp[:128],
+    "configPath": cfg_path,
+    "daemonRunning": daemon_up == "true",
+    "clients": clients[:32],
+    "authorized": authorized[:64],
+}))
+PY

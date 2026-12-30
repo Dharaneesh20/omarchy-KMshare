@@ -2,7 +2,7 @@ import QtQuick
 import Quickshell.Io
 import qs.Ui
 
-// Lan Mouse status icon for the bar, and the host for the control panel.
+// KMShare status icon for the bar, and the host for the control panel.
 //
 // The icon answers one question at a glance — is the daemon this plugin
 // started up? — and the panel behind it answers the rest. Left click opens
@@ -14,7 +14,7 @@ import qs.Ui
 // way the built-in clock mirrors its panel's `opened`.
 BarWidget {
   id: root
-  moduleName: "io.github.mdelgert.lan-mouse"
+  moduleName: "dharaneesh20.kmshare"
 
   // Nerd Font (Material Design) glyphs, matching the bar's existing
   // on/off pairs such as bluetooth 󰂯/󰂲 and microphone 󰍬/󰍭.
@@ -25,8 +25,8 @@ BarWidget {
   //      before the Loader has produced an item.
   readonly property string overallTier: panelLoader.item ? String(panelLoader.item.overallTier) : "unknown"
   readonly property bool daemonRunning: panelLoader.item ? panelLoader.item.daemonRunning === true : false
-  readonly property string statusLine: panelLoader.item ? String(panelLoader.item.statusLine) : "Checking Lan Mouse..."
-  readonly property string tooltipText: panelLoader.item ? String(panelLoader.item.tooltipText) : "Lan Mouse"
+  readonly property string statusLine: panelLoader.item ? String(panelLoader.item.statusLine) : "Checking KMShare..."
+  readonly property string tooltipText: panelLoader.item ? String(panelLoader.item.tooltipText) : "KMShare"
 
   // Only a fault pulls the icon to the urgent color. A stopped daemon is a
   // resting state the user chose, so it stays in the bar's own foreground
@@ -97,7 +97,7 @@ BarWidget {
   }
 
   IpcHandler {
-    target: "io.github.mdelgert.lan-mouse"
+    target: "dharaneesh20.kmshare"
 
     function refresh(): void { root.broadcast("refresh") }
     function open(): void { root.open() }

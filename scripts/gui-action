@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Perform a KMShare GUI configuration or daemon CLI action.
+#
+# Usage:
+#   gui-action add-client <hostname> <port> <position> [ips]
+#   gui-action remove-client <id> <hostname>
+#   gui-action toggle-client <id> <active:true|false>
+#   gui-action authorize-key <description> <fingerprint>
+#   gui-action remove-authorized-key <fingerprint>
+
+set -uo pipefail
+
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+
+action="${1:-}"
+shift || true
+
+cfg_path="$(config_file)"
+daemon_up=0
+if tracked_pid >/dev/null 2>&1 && command -v lan-mouse >/dev/null 2>&1; then
+  daemon_up=1
+fi
+
+ensure_config_dir() {
+  mkdir -p -- "$(dirname "$cfg_path")"
+}
+
+case "$action" in
+  add-client)
+    host="${1:-}"
+    port="${2:-4242}"
+    pos="${3:-left}"
+    ips="${4:-}"
+    [[ -n $host ]] || { printf 'Hostname is required\n' >&2; exit 2; }
+    valid_port "$port" || { printf 'Invalid port: %s\n' "$port" >&2; exit 2; }
+    [[ $pos =~ ^(left|right|top|bottom)$ ]] || { printf 'Invalid position: %s\n' "$pos" >&2; exit 2; }
+
+    if (( daemon_up )); then
+      args=(cli add-client --hostname "$host" --port "$port")
+      [[ -n $ips ]] && args+=(--ips "$ips")
+      lan-mouse "${args[@]}" >/dev/null 2>&1 || { printf 'lan-mouse cli add-client failed\n' >&2; exit 1; }
+      # Set position on the newest client if possible, then save config.
+      last_id="$(lan-mouse cli list 2>/dev/null | tail -n 1 | sed -n 's/^\s*\([0-9]\+\):.*/\1/p')"
+      if [[ -n $last_id ]]; then
+        lan-mouse cli set-position "$last_id" "$pos" >/dev/null 2>&1 || true
+      fi
+      lan-mouse cli save-config >/dev/null 2>&1 || true
+    fi
+
+    # Also ensure config.toml reflects it cleanly when daemon is stopped.
+    if (( ! daemon_up )); then
+      ensure_config_dir
+      python3 - "$cfg_path" "$host" "$port" "$pos" "$ips" <<'PY'
+import os, sys, tomllib
+
+cfg_path, host, port, pos, ips = sys.argv[1:6]
+port = int(port)
+ip_list = [x.strip() for x in ips.split(",") if x.strip()]
+
+lines = []
+if os.path.isfile(cfg_path):
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+
+block = [
+    "",
+    "[[clients]]",
+    f'hostname = "{host.replace(chr(34), "")}"',
+    f"port = {port}",
+    f'position = "{pos}"',
+    "activate_on_startup = true",
+]
+if ip_list:
+    quoted = ", ".join(f'"{ip.replace(chr(34), "")}"' for ip in ip_list)
+    block.append(f"ips = [{quoted}]")
+
+with open(cfg_path, "w", encoding="utf-8") as f:
+    f.write("\n".join(lines + block).lstrip("\n") + "\n")
+PY
+    fi
+    printf 'Added client %s\n' "$host"
+    ;;
+
+  remove-client)
+    cid="${1:-}"
+    host="${2:-}"
+    if (( daemon_up )) && [[ $cid =~ ^[0-9]+$ ]]; then
+      lan-mouse cli remove-client "$cid" >/dev/null 2>&1 || { printf 'Failed to remove client %s\n' "$cid" >&2; exit 1; }
+      lan-mouse cli save-config >/dev/null 2>&1 || true
+    else
+      [[ -f $cfg_path ]] || exit 0
+      python3 - "$cfg_path" "$cid" "$host" <<'PY'
+import re, sys
+
+cfg_path, cid, host = sys.argv[1:4]
+with open(cfg_path, "r", encoding="utf-8") as f:
+    content = f.read()
+
+# Split around [[clients]] sections and drop the matching index/hostname.
+parts = re.split(r"(?m)^(?=\[\[clients\]\])", content)
+out = []
+client_idx = -1
+for p in parts:
+    if p.startswith("[[clients]]"):
+        client_idx += 1
+        if str(client_idx) == cid or (host and f'hostname = "{host}"' in p):
+            continue
+    out.append(p)
+
+with open(cfg_path, "w", encoding="utf-8") as f:
+    f.write("".join(out).strip() + "\n")
+PY
+    fi
+    printf 'Removed client %s\n' "${host:-$cid}"
+    ;;
+
+  toggle-client)
+    cid="${1:-}"
+    active="${2:-false}"
+    (( daemon_up )) || { printf 'Start the daemon to toggle active connections\n' >&2; exit 1; }
+    [[ $cid =~ ^[0-9]+$ ]] || { printf 'Invalid client ID\n' >&2; exit 2; }
+    if [[ $active == "true" ]]; then
+      lan-mouse cli activate "$cid" >/dev/null 2>&1 || { printf 'Failed to activate client\n' >&2; exit 1; }
+    else
+      lan-mouse cli deactivate "$cid" >/dev/null 2>&1 || { printf 'Failed to deactivate client\n' >&2; exit 1; }
+    fi
+    printf 'Updated client %s\n' "$cid"
+    ;;
+
+  authorize-key)
+    desc="${1:-}"
+    fp="${2:-}"
+    fp="${fp,,}"
+    [[ -n $desc ]] || { printf 'Device name is required\n' >&2; exit 2; }
+    [[ $fp =~ ^([0-9a-f]{2}:){15,}[0-9a-f]{2}$ ]] || { printf 'Invalid SHA-256 fingerprint format (expected aa:bb:cc:...)\n' >&2; exit 2; }
+
+    if (( daemon_up )); then
+      lan-mouse cli authorize-key "$desc" "$fp" >/dev/null 2>&1 || { printf 'lan-mouse cli authorize-key failed\n' >&2; exit 1; }
+      lan-mouse cli save-config >/dev/null 2>&1 || true
+    else
+      ensure_config_dir
+      python3 - "$cfg_path" "$desc" "$fp" <<'PY'
+import os, re, sys
+
+cfg_path, desc, fp = sys.argv[1:4]
+desc_clean = desc.replace('"', "")
+content = ""
+if os.path.isfile(cfg_path):
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        content = f.read()
+
+entry = f'"{fp}" = "{desc_clean}"'
+if "[authorized_fingerprints]" in content:
+    lines = content.splitlines()
+    out = []
+    inserted = False
+    in_sec = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            if in_sec and not inserted:
+                out.append(entry)
+                inserted = True
+            in_sec = (stripped == "[authorized_fingerprints]")
+        elif in_sec and stripped.startswith(f'"{fp}"'):
+            out.append(entry)
+            inserted = True
+            continue
+        out.append(line)
+    if not inserted:
+        out.append(entry)
+    content = "\n".join(out)
+else:
+    content = content.rstrip() + f"\n\n[authorized_fingerprints]\n{entry}\n"
+
+with open(cfg_path, "w", encoding="utf-8") as f:
+    f.write(content.lstrip("\n").rstrip() + "\n")
+PY
+    fi
+    printf 'Authorized %s\n' "$desc"
+    ;;
+
+  remove-authorized-key)
+    fp="${1:-}"
+    fp="${fp,,}"
+    [[ -n $fp ]] || { printf 'Fingerprint is required\n' >&2; exit 2; }
+    if (( daemon_up )); then
+      lan-mouse cli remove-authorized-key "$fp" >/dev/null 2>&1 || { printf 'Failed to revoke key\n' >&2; exit 1; }
+      lan-mouse cli save-config >/dev/null 2>&1 || true
+    else
+      [[ -f $cfg_path ]] || exit 0
+      python3 - "$cfg_path" "$fp" <<'PY'
+import sys
+
+cfg_path, fp = sys.argv[1:3]
+with open(cfg_path, "r", encoding="utf-8") as f:
+    lines = f.read().splitlines()
+
+out = [line for line in lines if not line.strip().lower().startswith(f'"{fp}"')]
+with open(cfg_path, "w", encoding="utf-8") as f:
+    f.write("\n".join(out).rstrip() + "\n")
+PY
+    fi
+    printf 'Removed authorized device\n'
+    ;;
+
+  *)
+    printf 'gui-action: unknown action: %s\n' "$action" >&2
+    exit 2
+    ;;
+esac

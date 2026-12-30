@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared helpers for the omarchy-lan-mouse plugin scripts.
+# Shared helpers for the KMShare plugin scripts.
 #
 # The plugin never runs user-supplied shell. Every script that accepts a
 # subnet or a port validates it here first and refuses to build a command
@@ -10,7 +10,7 @@
 
 DEFAULT_SUBNET="192.168.100.0/24"
 DEFAULT_PORT="4242"
-UFW_COMMENT="Lan Mouse"
+UFW_COMMENT="KMShare"
 
 # ---- Paths. Everything this plugin tracks lives under one per-user runtime
 #      directory, which systemd clears at logout — so a PID from a previous
@@ -23,7 +23,7 @@ runtime_dir() {
   # (a bare `bash -c` from the shell process, say) rather than inventing a
   # second location.
   [[ -n $base ]] || base="/run/user/$(id -u)"
-  printf '%s/omarchy-lan-mouse\n' "$base"
+  printf '%s/kmshare\n' "$base"
 }
 
 pid_file() { printf '%s/lan-mouse.pid\n' "$(runtime_dir)"; }
@@ -251,7 +251,7 @@ lan_mouse_daemon_pids() {
 #      decides where this plugin reads its intent from or writes it to.
 
 state_dir() {
-  printf '%s/omarchy-lan-mouse\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
+  printf '%s/kmshare\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
 }
 
 desired_state_file() { printf '%s/daemon-desired\n' "$(state_dir)"; }

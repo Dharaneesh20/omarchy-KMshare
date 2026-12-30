@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "io.github.mdelgert.lan-mouse",
-  "name": "Lan Mouse",
+  "id": "dharaneesh20.kmshare",
+  "name": "KMShare",
   "version": "0.1.0",
-  "author": "Matthew Elgert",
+  "author": "Dharaneesh20",
   "license": "MIT",
-  "description": "Software KVM switch control for the Omarchy bar: install, diagnose, and run the Lan Mouse keyboard and mouse sharing daemon on Hyprland/Wayland.",
+  "description": "KMShare software KVM switch control for the Omarchy bar: install, diagnose, and run the Lan Mouse keyboard and mouse sharing daemon on Hyprland/Wayland.",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "Lan Mouse",
+    "displayName": "KMShare",
     "description": "Share one keyboard and mouse across computers on your LAN. Health checks for package, config, UFW rule, and daemon.",
     "category": "System",
     "allowMultiple": false,

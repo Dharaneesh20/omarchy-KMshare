@@ -32,8 +32,8 @@ if ! valid_port "$port"; then
   exit 2
 fi
 
-printf 'Lan Mouse setup / repair\n'
-printf '========================\n\n'
+printf 'KMShare setup / repair\n'
+printf '======================\n\n'
 printf 'This will run, as root:\n\n'
 printf '  pacman -S --needed --noconfirm lan-mouse\n'
 printf '  ufw allow from %s to any port %s proto udp comment %s\n' "$subnet" "$port" "'$UFW_COMMENT'"
@@ -79,7 +79,7 @@ fi
 
 printf '\n'
 if (( status == 0 )); then
-  printf 'Done. Close this window and press Refresh in the Lan Mouse panel.\n'
+  printf 'Done. Close this window and press Refresh in the KMShare panel.\n'
 else
   printf 'Finished with errors. Review the output above.\n'
 fi

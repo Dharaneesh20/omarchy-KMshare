@@ -1,4 +1,4 @@
-// Pure state and validation helpers for the Lan Mouse widget and its panel.
+// Pure state and validation helpers for the KMShare widget and its panel.
 //
 // Everything here is Qt-free so it can be reasoned about (and run under node)
 // on its own: the QML owns rendering and process launching, this file owns
@@ -256,7 +256,7 @@ function canStop(health) {
 // ---- Labels -------------------------------------------------------------
 
 function statusLine(health) {
-  if (!health || !health.loaded) return "Checking Lan Mouse..."
+  if (!health || !health.loaded) return "Checking KMShare..."
   if (health.package.state !== "ok") return "Lan Mouse is not installed"
   if (health.daemon.state === "running") return health.daemon.detail
   if (health.daemon.state === "foreign") return "Daemon running outside this plugin"
@@ -264,8 +264,8 @@ function statusLine(health) {
 }
 
 function tooltipText(health) {
-  if (!health || !health.loaded) return "Lan Mouse — checking..."
-  var lines = ["Lan Mouse — " + statusLine(health)]
+  if (!health || !health.loaded) return "KMShare — checking..."
+  var lines = ["KMShare — " + statusLine(health)]
   if (health.firewall.state !== "ok") lines.push("Firewall: " + health.firewall.detail)
   if (health.config.state !== "ok") lines.push("Config: " + health.config.detail)
   return lines.join("\n")

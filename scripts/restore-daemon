@@ -28,7 +28,7 @@ case "${1:-}" in
 esac
 
 if [[ "$(read_desired_state)" != "on" ]]; then
-  printf 'Lan Mouse is switched off; nothing to restore\n'
+  printf 'KMShare is switched off; nothing to restore\n'
   exit 10
 fi
 

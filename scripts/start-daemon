@@ -96,7 +96,7 @@ if [[ -f $log_path ]] && (( $(stat -c %s "$log_path" 2>/dev/null || printf '0') 
 fi
 
 {
-  printf '\n=== omarchy-lan-mouse: starting lan-mouse daemon at %s ===\n' "$(date -Is)"
+  printf '\n=== kmshare: starting lan-mouse daemon at %s ===\n' "$(date -Is)"
 } >>"$log_path" 2>/dev/null
 
 # The child writes its own PID and then `exec`s, so the number recorded is
@@ -106,7 +106,7 @@ fi
 setsid bash -c '
   printf "%s\n" "$$" > "$1"
   exec lan-mouse daemon >>"$2" 2>&1
-' omarchy-lan-mouse "$pid_path" "$log_path" </dev/null >/dev/null 2>&1 9>&- &
+' kmshare "$pid_path" "$log_path" </dev/null >/dev/null 2>&1 9>&- &
 
 # Wait for the handoff to complete: the PID file written, and the process at
 # that PID actually running `lan-mouse daemon` rather than the launching bash.

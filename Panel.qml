@@ -6,7 +6,7 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 
-// The Lan Mouse control panel: four health rows over a block of actions.
+// The KMShare control panel: four health rows over a block of actions.
 //
 // The health block is a diagnosis, not a dashboard — each row says what is
 // wrong in words and carries the one button that fixes that row, so the user
@@ -20,8 +20,8 @@ import "Model.js" as Model
 // the button to anchor against.
 Panel {
   id: root
-  moduleName: "io.github.mdelgert.lan-mouse"
-  ipcTarget: "io.github.mdelgert.lan-mouse"
+  moduleName: "dharaneesh20.kmshare"
+  ipcTarget: "dharaneesh20.kmshare"
   // The host widget owns the single IpcHandler this target allows, so it can
   // expose start/stop/setup alongside the panel lifecycle methods.
   manageIpc: false
@@ -119,16 +119,9 @@ Panel {
   function open() {
     refresh()
     root.controller.show()
-    // Set after showing, not before: showing hands the popout coordinator
-    // over, which closes whichever panel was open, and that close clears the
-    // shared flag.
-    Qt.callLater(function() {
-      if (root.opened) setCenterHoverRevealSuppressed(true)
-    })
   }
 
   function close() {
-    setCenterHoverRevealSuppressed(false)
     root.cursorActive = false
     root.controller.hide()
   }
@@ -142,13 +135,6 @@ Panel {
     if (root.bar && typeof root.bar.switchPanelFrom === "function")
       return root.bar.switchPanelFrom(root.barIdentity, direction)
     return false
-  }
-
-  // Summoning by hotkey moves no pointer, so a hover the bar was still
-  // holding must not keep the center indicators revealed behind the panel.
-  function setCenterHoverRevealSuppressed(value) {
-    if (root.bar && "centerHoverRevealSuppressed" in root.bar)
-      root.bar.centerHoverRevealSuppressed = value
   }
 
   // ---- Health -------------------------------------------------------------
@@ -250,8 +236,15 @@ Panel {
   }
 
   function launchGui() {
-    Util.execArgv(["lan-mouse"])
+    if (!scriptsAvailable) return
+    guiWindow.open()
     root.close()
+  }
+
+  KmshareWindow {
+    id: guiWindow
+    pluginDir: root.pluginDir
+    configuredPort: root.port
   }
 
   function openConfig() {
@@ -479,6 +472,7 @@ Panel {
 
       Text {
         width: parent.width
+        textFormat: Text.PlainText
         text: row.label
         color: root.contentForeground
         font.family: root.contentFontFamily
@@ -490,6 +484,7 @@ Panel {
       Text {
         width: parent.width
         visible: row.detail !== ""
+        textFormat: Text.PlainText
         text: row.detail
         color: root.dim
         font.family: root.contentFontFamily
@@ -594,7 +589,7 @@ Panel {
           PanelHero {
             id: hero
             width: parent.width
-            title: "Lan Mouse"
+            title: "KMShare"
             meta: root.statusLine
             detail: Model.versionLabel(root.health)
             foreground: root.contentForeground
@@ -634,6 +629,7 @@ Panel {
           Text {
             width: parent.width
             visible: root.actionStatus !== "" || root.lastError !== ""
+            textFormat: Text.PlainText
             text: root.lastError !== "" ? root.lastError : root.actionStatus
             color: root.lastError !== "" ? root.urgent : root.dim
             font.family: root.contentFontFamily
@@ -766,7 +762,7 @@ Panel {
                 width: actionGrid.cellWidth
                 iconText: root.iconGui
                 text: "Launch GUI"
-                tooltipText: "Open Lan Mouse to pair and authorize devices (G)"
+                tooltipText: "Open KMShare GUI to pair and authorize devices (G)"
               }
 
               ActionButton {
@@ -807,6 +803,7 @@ Panel {
           // is legible before it is triggered rather than only afterwards.
           Text {
             width: parent.width
+            textFormat: Text.PlainText
             text: root.settingsUsable
               ? Model.ufwRuleText(root.subnet, root.port)
               : "Invalid subnet or port setting — Setup / Repair is disabled"
