@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Stop the lan-mouse daemon this plugin started — and nothing else.
 #
-# The PID is re-verified against /proc immediately before every signal, so a
-# recycled PID cannot be signalled by mistake. There is deliberately no
-# `pkill`, no `killall`, and no matching by name: a lan-mouse the user
-# started by hand is not ours to terminate.
+# Uses a Linux pidfd (os.pidfd_open + signal.pidfd_send_signal) so the process
+# identity check and every subsequent signal (SIGTERM, SIGKILL) are bound to
+# the exact kernel process instance, eliminating any PID-reuse race.
 #
 # Stopping also records "off" as the desired state, so the next login leaves
 # the daemon alone. Pass --no-persist to stop this session's daemon without
@@ -18,60 +17,110 @@ persist=1
 while (( $# )); do
   case "$1" in
     --no-persist) persist=0; shift ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \?//'; exit 0 ;;
     *) printf 'stop-daemon: unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
 
 pid_path="$(pid_file)"
 
-# Recorded before the signal rather than after it. The click is the intent;
-# whether the process then exits cleanly, needs SIGKILL, or refuses outright
-# does not change that the user asked for it to be off.
+# Recorded before signaling. The click is the intent; whether the process
+# exits cleanly, needs SIGKILL, or is already gone does not change that the
+# user asked for it to be off.
 (( persist )) && write_desired_state off
 
-if ! pid="$(tracked_pid)"; then
-  # Either nothing was started, or the process is already gone. Clearing the
-  # record is the only thing left to do.
-  if [[ -f $pid_path ]]; then
-    rm -f "$pid_path"
-    printf 'No tracked lan-mouse daemon; cleared stale PID file\n'
-  else
-    printf 'No tracked lan-mouse daemon\n'
-  fi
+if [[ ! -f $pid_path ]]; then
+  printf 'No tracked lan-mouse daemon\n'
   exit 0
 fi
 
-if ! kill -TERM "$pid" 2>/dev/null; then
-  printf 'stop-daemon: could not signal PID %s\n' "$pid" >&2
-  exit 1
-fi
+python3 - "$pid_path" <<'PY'
+import os
+import select
+import signal
+import sys
+import time
 
-# Give it five seconds to shut down cleanly. is_tracked_daemon is re-checked
-# each pass: the moment the PID stops being our daemon we are done, whether
-# it exited or the number was reused.
-for _ in $(seq 1 50); do
-  if ! is_tracked_daemon "$pid"; then
-    rm -f "$pid_path"
-    printf 'Stopped lan-mouse daemon (PID %s)\n' "$pid"
-    exit 0
-  fi
-  sleep 0.1
-done
+pid_path = sys.argv[1]
 
-# Still ours and still alive after SIGTERM. Re-verify once more, then insist.
-if is_tracked_daemon "$pid"; then
-  kill -KILL "$pid" 2>/dev/null
-  for _ in $(seq 1 20); do
-    is_tracked_daemon "$pid" || break
-    sleep 0.1
-  done
-fi
+def clear_pid_file():
+    try:
+        os.unlink(pid_path)
+    except FileNotFoundError:
+        pass
 
-if is_tracked_daemon "$pid"; then
-  printf 'stop-daemon: PID %s did not exit\n' "$pid" >&2
-  exit 1
-fi
+try:
+    with open(pid_path, "r", encoding="utf-8") as f:
+        raw = f.read().strip()
+    pid = int(raw)
+    if pid <= 1:
+        raise ValueError("invalid pid")
+except Exception:
+    clear_pid_file()
+    print("No tracked lan-mouse daemon; cleared stale PID file")
+    sys.exit(0)
 
-rm -f "$pid_path"
-printf 'Stopped lan-mouse daemon (PID %s, required SIGKILL)\n' "$pid"
+try:
+    pidfd = os.pidfd_open(pid, 0)
+except ProcessLookupError:
+    clear_pid_file()
+    print("No tracked lan-mouse daemon; cleared stale PID file")
+    sys.exit(0)
+except OSError as e:
+    print(f"stop-daemon: could not open pidfd for PID {pid}: {e}", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    # Verify identity through /proc while holding pidfd. Even if the daemon
+    # exits right after this check and the numeric PID is reused, pidfd stays
+    # bound to the original process instance and cannot signal a new process.
+    try:
+        st = os.stat(f"/proc/{pid}")
+        if st.st_uid != os.getuid():
+            raise ValueError("uid mismatch")
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            argv = [a.decode("utf-8", errors="replace") for a in f.read().split(b"\0") if a]
+        if len(argv) < 2 or os.path.basename(argv[0]) != "lan-mouse" or "daemon" not in argv[1:]:
+            raise ValueError("not lan-mouse daemon")
+        signal.pidfd_send_signal(pidfd, 0)
+    except (FileNotFoundError, ProcessLookupError, ValueError, OSError):
+        clear_pid_file()
+        print("No tracked lan-mouse daemon; cleared stale PID file")
+        sys.exit(0)
+
+    try:
+        signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+    except ProcessLookupError:
+        clear_pid_file()
+        print("No tracked lan-mouse daemon; cleared stale PID file")
+        sys.exit(0)
+    except OSError as e:
+        print(f"stop-daemon: could not signal PID {pid}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    poller = select.poll()
+    poller.register(pidfd, select.POLLIN)
+
+    if poller.poll(5000):
+        clear_pid_file()
+        print(f"Stopped lan-mouse daemon (PID {pid})")
+        sys.exit(0)
+
+    # Still alive after 5s; escalate via the same pidfd.
+    try:
+        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+    except ProcessLookupError:
+        clear_pid_file()
+        print(f"Stopped lan-mouse daemon (PID {pid})")
+        sys.exit(0)
+
+    if poller.poll(2000):
+        clear_pid_file()
+        print(f"Stopped lan-mouse daemon (PID {pid}, required SIGKILL)")
+        sys.exit(0)
+
+    print(f"stop-daemon: PID {pid} did not exit", file=sys.stderr)
+    sys.exit(1)
+finally:
+    os.close(pidfd)
+PY
