@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Stop the lan-mouse daemon this plugin started — and nothing else.
+#
+# The PID is re-verified against /proc immediately before every signal, so a
+# recycled PID cannot be signalled by mistake. There is deliberately no
+# `pkill`, no `killall`, and no matching by name: a lan-mouse the user
+# started by hand is not ours to terminate.
+#
+# Stopping also records "off" as the desired state, so the next login leaves
+# the daemon alone. Pass --no-persist to stop this session's daemon without
+# changing that intent.
+
+set -uo pipefail
+
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+
+persist=1
+while (( $# )); do
+  case "$1" in
+    --no-persist) persist=0; shift ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \?//'; exit 0 ;;
+    *) printf 'stop-daemon: unknown argument: %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+
+pid_path="$(pid_file)"
+
+# Recorded before the signal rather than after it. The click is the intent;
+# whether the process then exits cleanly, needs SIGKILL, or refuses outright
+# does not change that the user asked for it to be off.
+(( persist )) && write_desired_state off
+
+if ! pid="$(tracked_pid)"; then
+  # Either nothing was started, or the process is already gone. Clearing the
+  # record is the only thing left to do.
+  if [[ -f $pid_path ]]; then
+    rm -f "$pid_path"
+    printf 'No tracked lan-mouse daemon; cleared stale PID file\n'
+  else
+    printf 'No tracked lan-mouse daemon\n'
+  fi
+  exit 0
+fi
+
+if ! kill -TERM "$pid" 2>/dev/null; then
+  printf 'stop-daemon: could not signal PID %s\n' "$pid" >&2
+  exit 1
+fi
+
+# Give it five seconds to shut down cleanly. is_tracked_daemon is re-checked
+# each pass: the moment the PID stops being our daemon we are done, whether
+# it exited or the number was reused.
+for _ in $(seq 1 50); do
+  if ! is_tracked_daemon "$pid"; then
+    rm -f "$pid_path"
+    printf 'Stopped lan-mouse daemon (PID %s)\n' "$pid"
+    exit 0
+  fi
+  sleep 0.1
+done
+
+# Still ours and still alive after SIGTERM. Re-verify once more, then insist.
+if is_tracked_daemon "$pid"; then
+  kill -KILL "$pid" 2>/dev/null
+  for _ in $(seq 1 20); do
+    is_tracked_daemon "$pid" || break
+    sleep 0.1
+  done
+fi
+
+if is_tracked_daemon "$pid"; then
+  printf 'stop-daemon: PID %s did not exit\n' "$pid" >&2
+  exit 1
+fi
+
+rm -f "$pid_path"
+printf 'Stopped lan-mouse daemon (PID %s, required SIGKILL)\n' "$pid"
