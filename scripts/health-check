@@ -11,7 +11,8 @@
 
 set -uo pipefail
 
-source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+source "$script_dir/lib.sh"
 
 # At most this many foreign PIDs are named in the report. The list is however
 # long the process table makes it, and Panel.qml holds the whole payload in
@@ -233,6 +234,51 @@ if [[ -f $log_path ]]; then
   log_size="$(stat -c %s "$log_path" 2>/dev/null || printf '0')"
 fi
 
+# ---- Network -----------------------------------------------------------
+
+network_state="unknown"
+network_detail="Network status unavailable"
+network_mac=""
+network_subnets_json="[]"
+
+if command -v python3 >/dev/null 2>&1 && [[ -f $script_dir/kmshare_net.py ]]; then
+  net_info="$(python3 - "$script_dir" "$subnet" <<'PY' 2>/dev/null || true
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import kmshare_net
+d = kmshare_net.diagnose_network(configured_subnet=sys.argv[2], check_connectivity=False)
+active = [i for i in d["interfaces"] if not i["virtual"] and i["up"] and i["running"] and i["ipv4"]]
+if not active:
+    state = "down"
+    detail = "No active wired or wireless interface with an IPv4 address"
+elif d.get("subnetMismatch"):
+    state = "mismatch"
+    shown = ", ".join(d.get("activeSubnets", [])[:2])
+    detail = f"Active LAN ({shown}) differs from configured UFW subnet ({sys.argv[2]})"
+else:
+    state = "ok"
+    parts = [f"{i['name']} ({i['ipv4'][0]['ip']})" for i in active[:2]]
+    detail = ", ".join(parts)
+print(json.dumps({
+    "state": state,
+    "detail": detail,
+    "mac": d.get("primaryMac", ""),
+    "subnets": d.get("activeSubnets", []),
+}))
+PY
+  )"
+  if [[ -n $net_info ]]; then
+    IFS=$'\t' read -r network_state network_mac network_subnets_json network_detail < <(python3 -c '
+import json, sys
+d = json.loads(sys.argv[1])
+subnets = json.dumps(d.get("subnets", []), separators=(",", ":"))
+detail = str(d.get("detail", "")).replace("\t", " ").replace("\n", " ")
+print(f"{d[\"state\"]}\t{d.get(\"mac\", \"\") or \"-\"}\t{subnets}\t{detail}")
+' "$net_info" 2>/dev/null || printf 'unknown\t-\t[]\tNetwork status unavailable\n')
+    [[ $network_mac == "-" ]] && network_mac=""
+  fi
+fi
+
 # ---- Report ------------------------------------------------------------
 
 cat <<JSON
@@ -272,6 +318,12 @@ cat <<JSON
     "foreignPids": $foreign_json,
     "logPresent": $log_present,
     "logSize": $log_size
+  },
+  "network": {
+    "state": $(json_string "$network_state"),
+    "detail": $(json_string "$(clamp_field "$network_detail")"),
+    "mac": $(json_string "$network_mac"),
+    "subnets": $network_subnets_json
   }
 }
 JSON

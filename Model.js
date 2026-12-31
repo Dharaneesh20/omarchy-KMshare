@@ -103,6 +103,7 @@ function emptyHealth() {
     package: emptySection("unknown", "Checking..."),
     config: emptySection("unknown", "Checking..."),
     firewall: emptySection("unknown", "Checking..."),
+    network: emptySection("unknown", "Checking..."),
     daemon: { state: "unknown", detail: "Checking...", desired: "off", pid: 0, foreignPids: [], logPresent: false, logSize: 0 }
   }
 }
@@ -159,6 +160,7 @@ function parseHealth(raw) {
     package: section(data, "package"),
     config: section(data, "config"),
     firewall: section(data, "firewall"),
+    network: section(data, "network"),
     daemon: {
       state: String(daemonRaw.state || "unknown"),
       detail: String(daemonRaw.detail || ""),
@@ -205,11 +207,18 @@ function daemonTier(state) {
   return "unknown"
 }
 
+function networkTier(state) {
+  if (state === "ok") return "ok"
+  if (state === "mismatch" || state === "down") return "warn"
+  return "unknown"
+}
+
 function tierFor(health, key) {
   if (!health || !health.loaded) return "unknown"
   if (key === "package") return packageTier(health.package.state)
   if (key === "config") return configTier(health.config.state)
   if (key === "firewall") return firewallTier(health.firewall.state)
+  if (key === "network") return networkTier(health.network ? health.network.state : "unknown")
   if (key === "daemon") return daemonTier(health.daemon.state)
   return "unknown"
 }
@@ -269,6 +278,9 @@ function tooltipText(health) {
   var lines = ["KMShare — " + statusLine(health)]
   if (health.firewall.state !== "ok") lines.push("Firewall: " + health.firewall.detail)
   if (health.config.state !== "ok") lines.push("Config: " + health.config.detail)
+  if (health.network && (health.network.state === "mismatch" || health.network.state === "down")) {
+    lines.push("Network: " + health.network.detail)
+  }
   return lines.join("\n")
 }
 

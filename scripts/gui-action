@@ -2,15 +2,19 @@
 # Perform a KMShare GUI configuration or daemon CLI action.
 #
 # Usage:
-#   gui-action add-client <hostname> <port> <position> [ips]
+#   gui-action add-client <hostname> <port> <position> [ips] [mac]
 #   gui-action remove-client <id> <hostname>
 #   gui-action toggle-client <id> <active:true|false>
 #   gui-action authorize-key <description> <fingerprint>
 #   gui-action remove-authorized-key <fingerprint>
+#   gui-action generate-key
+#   gui-action pair-key <kmshare1:...> [position]
+#   gui-action scan-lan [port]
 
 set -uo pipefail
 
-source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+source "$script_dir/lib.sh"
 
 action="${1:-}"
 shift || true
@@ -31,6 +35,7 @@ case "$action" in
     port="${2:-4242}"
     pos="${3:-left}"
     ips="${4:-}"
+    mac="${5:-}"
     [[ -n $host ]] || { printf 'Hostname is required\n' >&2; exit 2; }
     valid_port "$port" || { printf 'Invalid port: %s\n' "$port" >&2; exit 2; }
     [[ $pos =~ ^(left|right|top|bottom)$ ]] || { printf 'Invalid position: %s\n' "$pos" >&2; exit 2; }
@@ -49,33 +54,23 @@ case "$action" in
 
     # Also ensure config.toml reflects it cleanly when daemon is stopped.
     if (( ! daemon_up )); then
-      ensure_config_dir
-      python3 - "$cfg_path" "$host" "$port" "$pos" "$ips" <<'PY'
-import os, sys, tomllib
-
-cfg_path, host, port, pos, ips = sys.argv[1:6]
-port = int(port)
+      python3 - "$script_dir" "$cfg_path" "$host" "$port" "$pos" "$ips" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import kmshare_net
+cfg_path, host, port, pos, ips = sys.argv[2:7]
 ip_list = [x.strip() for x in ips.split(",") if x.strip()]
-
-lines = []
-if os.path.isfile(cfg_path):
-    with open(cfg_path, "r", encoding="utf-8") as f:
-        lines = f.read().splitlines()
-
-block = [
-    "",
-    "[[clients]]",
-    f'hostname = "{host.replace(chr(34), "")}"',
-    f"port = {port}",
-    f'position = "{pos}"',
-    "activate_on_startup = true",
-]
-if ip_list:
-    quoted = ", ".join(f'"{ip.replace(chr(34), "")}"' for ip in ip_list)
-    block.append(f"ips = [{quoted}]")
-
-with open(cfg_path, "w", encoding="utf-8") as f:
-    f.write("\n".join(lines + block).lstrip("\n") + "\n")
+kmshare_net.upsert_client_config(kmshare_net.Path(cfg_path), host, int(port), pos, ip_list)
+PY
+    fi
+    if [[ -n $mac ]]; then
+      python3 - "$script_dir" "$mac" "$host" "$port" "$pos" "$ips" <<'PY' >/dev/null 2>&1 || true
+import sys
+sys.path.insert(0, sys.argv[1])
+import kmshare_net
+mac, host, port, pos, ips = sys.argv[2:7]
+ip_list = [x.strip() for x in ips.split(",") if x.strip()]
+kmshare_net.upsert_peer("", host, int(port), pos, mac=mac, ips=ip_list)
 PY
     fi
     printf 'Added client %s\n' "$host"
@@ -138,43 +133,12 @@ PY
       lan-mouse cli authorize-key "$desc" "$fp" >/dev/null 2>&1 || { printf 'lan-mouse cli authorize-key failed\n' >&2; exit 1; }
       lan-mouse cli save-config >/dev/null 2>&1 || true
     else
-      ensure_config_dir
-      python3 - "$cfg_path" "$desc" "$fp" <<'PY'
-import os, re, sys
-
-cfg_path, desc, fp = sys.argv[1:4]
-desc_clean = desc.replace('"', "")
-content = ""
-if os.path.isfile(cfg_path):
-    with open(cfg_path, "r", encoding="utf-8") as f:
-        content = f.read()
-
-entry = f'"{fp}" = "{desc_clean}"'
-if "[authorized_fingerprints]" in content:
-    lines = content.splitlines()
-    out = []
-    inserted = False
-    in_sec = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("["):
-            if in_sec and not inserted:
-                out.append(entry)
-                inserted = True
-            in_sec = (stripped == "[authorized_fingerprints]")
-        elif in_sec and stripped.startswith(f'"{fp}"'):
-            out.append(entry)
-            inserted = True
-            continue
-        out.append(line)
-    if not inserted:
-        out.append(entry)
-    content = "\n".join(out)
-else:
-    content = content.rstrip() + f"\n\n[authorized_fingerprints]\n{entry}\n"
-
-with open(cfg_path, "w", encoding="utf-8") as f:
-    f.write(content.lstrip("\n").rstrip() + "\n")
+      python3 - "$script_dir" "$cfg_path" "$desc" "$fp" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import kmshare_net
+cfg_path, desc, fp = sys.argv[2:5]
+kmshare_net.authorize_key_config(kmshare_net.Path(cfg_path), desc, fp)
 PY
     fi
     printf 'Authorized %s\n' "$desc"
@@ -202,6 +166,67 @@ with open(cfg_path, "w", encoding="utf-8") as f:
 PY
     fi
     printf 'Removed authorized device\n'
+    ;;
+
+  generate-key)
+    python3 "$script_dir/kmshare_net.py" ensure-key >/dev/null || { printf 'Failed to generate certificate\n' >&2; exit 1; }
+    printf 'Certificate ready\n'
+    ;;
+
+  pair-key)
+    token="${1:-}"
+    pos="${2:-left}"
+    [[ -n $token ]] || { printf 'Pairing key is required\n' >&2; exit 2; }
+    [[ $pos =~ ^(left|right|top|bottom)$ ]] || { printf 'Invalid position: %s\n' "$pos" >&2; exit 2; }
+    python3 - "$script_dir" "$cfg_path" "$daemon_up" "$token" "$pos" <<'PY'
+import re, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import kmshare_net
+
+cfg_path = kmshare_net.Path(sys.argv[2])
+daemon_up = sys.argv[3] == "1"
+token = sys.argv[4]
+pos = sys.argv[5]
+
+try:
+    parsed = kmshare_net.parse_pairing_key(token)
+    kmshare_net.consume_pairing_nonce(parsed["jti"], parsed["exp"])
+except ValueError as exc:
+    print(str(exc), file=sys.stderr)
+    sys.exit(2)
+
+host = parsed["host"]
+port = parsed["port"]
+fp = parsed["fp"]
+mac = parsed["mac"]
+ips = parsed["ips"]
+
+if daemon_up:
+    subprocess.run(["lan-mouse", "cli", "authorize-key", host, fp], check=True)
+    cmd = ["lan-mouse", "cli", "add-client", "--hostname", host, "--port", str(port)]
+    if ips:
+        cmd += ["--ips", ",".join(ips)]
+    subprocess.run(cmd, check=True)
+    lst = subprocess.run(["lan-mouse", "cli", "list"], capture_output=True, text=True, check=False)
+    ids = [m.group(1) for line in lst.stdout.splitlines() if (m := re.match(r"^\s*(\d+):", line))]
+    if ids:
+        subprocess.run(["lan-mouse", "cli", "set-position", ids[-1], pos], check=False)
+    subprocess.run(["lan-mouse", "cli", "save-config"], check=False)
+else:
+    kmshare_net.authorize_key_config(cfg_path, host, fp)
+    kmshare_net.upsert_client_config(cfg_path, host, port, pos, ips)
+
+kmshare_net.upsert_peer(fp, host, port, pos, mac=mac, ips=ips)
+print(f"Paired with {host}" + (f" ({mac})" if mac else ""))
+PY
+    ;;
+
+  scan-lan)
+    port="${1:-4242}"
+    valid_port "$port" || port="4242"
+    scan_args=("$port")
+    (( daemon_up )) && scan_args+=("--daemon-up")
+    python3 "$script_dir/kmshare_net.py" scan "${scan_args[@]}"
     ;;
 
   *)

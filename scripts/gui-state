@@ -6,7 +6,8 @@
 
 set -uo pipefail
 
-source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+source "$script_dir/lib.sh"
 
 default_port="$DEFAULT_PORT"
 while (( $# )); do
@@ -20,22 +21,6 @@ done
 cfg_path="$(config_file)"
 host_name="$(uname -n 2>/dev/null || hostname 2>/dev/null || printf 'localhost')"
 
-# Locate lan-mouse TLS certificate (XDG_CONFIG_HOME or XDG_DATA_HOME).
-cert_fp=""
-for candidate in \
-  "${XDG_CONFIG_HOME:-$HOME/.config}/lan-mouse/lan-mouse.pem" \
-  "${XDG_DATA_HOME:-$HOME/.local/share}/lan-mouse/lan-mouse.pem" \
-  "${XDG_CONFIG_HOME:-$HOME/.config}/lan-mouse/cert.pem" \
-  "${XDG_DATA_HOME:-$HOME/.local/share}/lan-mouse/cert.pem"; do
-  if [[ -f $candidate ]] && command -v openssl >/dev/null 2>&1; then
-    raw_fp="$(openssl x509 -in "$candidate" -noout -fingerprint -sha256 2>/dev/null || true)"
-    if [[ $raw_fp =~ =([0-9A-Fa-f:]+) ]]; then
-      cert_fp="${BASH_REMATCH[1],,}"
-      break
-    fi
-  fi
-done
-
 daemon_up="false"
 live_list=""
 if tracked_pid >/dev/null 2>&1; then
@@ -45,14 +30,17 @@ if tracked_pid >/dev/null 2>&1; then
   fi
 fi
 
-python3 - "$cfg_path" "$host_name" "$default_port" "$cert_fp" "$daemon_up" "$live_list" <<'PY'
+python3 - "$script_dir" "$cfg_path" "$host_name" "$default_port" "$daemon_up" "$live_list" <<'PY'
 import json
 import os
 import re
 import sys
 import tomllib
 
-cfg_path, host_name, default_port, cert_fp, daemon_up, live_list = sys.argv[1:7]
+script_dir, cfg_path, host_name, default_port, daemon_up, live_list = sys.argv[1:7]
+sys.path.insert(0, script_dir)
+import kmshare_net  # noqa: E402
+
 port = int(default_port)
 clients = []
 authorized = []
@@ -89,6 +77,26 @@ if os.path.isfile(cfg_path):
     except Exception:
         pass
 
+# Read-only: never generate or modify certificates/configs while polling.
+cert_fp = ""
+existing = kmshare_net.find_certificate()
+if existing is not None:
+    cert_fp = kmshare_net.cert_fingerprint(existing)
+
+net_diag = kmshare_net.diagnose_network(check_connectivity=False)
+local_mac = net_diag.get("primaryMac", "")
+local_ips = net_diag.get("localIps", [])
+
+pairing_key = ""
+if cert_fp:
+    try:
+        pairing_key = kmshare_net.build_pairing_key(host_name[:128], port, cert_fp, local_mac, local_ips)
+    except Exception:
+        pairing_key = ""
+
+peers = kmshare_net.load_peers()
+peers_by_host = {str(p.get("hostname", "")): p for p in peers.values() if isinstance(p, dict)}
+
 # If daemon is running and `lan-mouse cli list` returned active client info,
 # merge live IDs and active state where possible.
 if daemon_up == "true" and live_list.strip():
@@ -103,24 +111,35 @@ if daemon_up == "true" and live_list.strip():
             cpos = m.group(4) or "left"
             rest = m.group(5).lower()
             is_active = "active" in rest and "inactive" not in rest
+            peer_info = peers_by_host.get(chost, {})
             live_clients.append({
                 "id": cid,
                 "hostname": chost[:128],
                 "port": cport,
                 "position": cpos,
-                "ips": [],
+                "ips": peer_info.get("ips", []),
+                "mac": peer_info.get("mac", ""),
                 "active": is_active,
             })
     if live_clients:
         clients = live_clients
 
+for c in clients:
+    if "mac" not in c:
+        c["mac"] = peers_by_host.get(c["hostname"], {}).get("mac", "")
+
 print(json.dumps({
     "hostname": host_name[:128],
     "port": port,
     "fingerprint": cert_fp[:128],
+    "localMac": local_mac,
+    "localIps": local_ips[:8],
+    "pairingKey": pairing_key,
     "configPath": cfg_path,
     "daemonRunning": daemon_up == "true",
     "clients": clients[:32],
     "authorized": authorized[:64],
+    "peers": list(peers.values())[:32],
+    "network": net_diag,
 }))
 PY
